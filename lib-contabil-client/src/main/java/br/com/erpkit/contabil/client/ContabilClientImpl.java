@@ -65,6 +65,12 @@ public class ContabilClientImpl implements ContabilClient {
     }
 
     @Override
+    public EventoRecebidoResponse reprocessarEvento(EventoContabilRequest evento) {
+        verificarHabilitado();
+        return execute(() -> postJson("/v1/eventos/reprocessar", evento, EventoRecebidoResponse.class));
+    }
+
+    @Override
     public String proxyGet(String path) {
         verificarHabilitado();
         return execute(() -> restTemplate.exchange(
