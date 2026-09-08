@@ -17,8 +17,18 @@ public class AuthProperties {
     private String seedEmail = "contador@erpkit.local";
     private String seedPassword = "Contabil@2026";
     private String seedNome = "Contador";
-    /** Nome da empresa exibido no header do app (single-company). */
-    private String empresaNome = "ERP Odonto";
+    /**
+     * Nome da empresa exibido no header do app (single-company).
+     *
+     * <p>O default e neutro de proposito. Este modulo serve mais de um produto, e
+     * cada instalador define {@code CONTABIL_EMPRESA_NOME} — Mudas e Odonto ja
+     * definem. O default so aparece quando alguem sobe o modulo sem configurar, e
+     * ai o nome de um produto especifico seria pior do que nenhum: o contador que
+     * atende varios clientes abriria a contabilidade de um viveiro com "ERP Odonto"
+     * escrito no cabecalho, e nao teria como desconfiar. Nome generico erra sem
+     * enganar.
+     */
+    private String empresaNome = "ERPKit";
 
     public String getJwtSecret() { return jwtSecret; }
     public void setJwtSecret(String jwtSecret) { this.jwtSecret = jwtSecret; }

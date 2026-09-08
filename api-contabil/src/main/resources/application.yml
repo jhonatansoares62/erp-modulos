@@ -44,7 +44,9 @@ contabil:
     seed-email: ${CONTABIL_SEED_EMAIL:contador@erpkit.local}
     seed-password: ${CONTABIL_SEED_PASSWORD:Contabil@2026}
     seed-nome: ${CONTABIL_SEED_NOME:Contador}
-    empresa-nome: ${CONTABIL_EMPRESA_NOME:ERP Odonto}
+    # Default neutro: o modulo serve mais de um produto e cada instalador define a
+    # variavel. Sem configurar, um nome especifico enganaria o contador.
+    empresa-nome: ${CONTABIL_EMPRESA_NOME:ERPKit}
 
 springdoc:
   api-docs:
