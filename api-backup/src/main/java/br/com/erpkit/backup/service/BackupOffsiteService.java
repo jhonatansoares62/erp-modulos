@@ -1,14 +1,22 @@
 package br.com.erpkit.backup.service;
 
 import br.com.erpkit.backup.config.BackupProperties;
+import br.com.erpkit.backup.model.BackupHistorico;
 import br.com.erpkit.backup.repository.BackupHistoricoRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Orquestra o envio dos backups para o destino off-site (R2), isolando por cliente via
@@ -20,11 +28,16 @@ public class BackupOffsiteService {
 
     private static final Logger log = LoggerFactory.getLogger(BackupOffsiteService.class);
     private static final int TENTATIVAS = 3;
+    /** Nome, no historico, do pacote de fotos e anexos (os outros sao nome de banco). */
+    static final String ARQUIVOS = "arquivos";
 
     private final R2Client r2;
     private final BackupOffsiteConfig cfg;
     private final BackupProperties props;
     private final BackupHistoricoRepository historicoRepo;
+    private final BackupCripto cripto;
+    private final Set<Long> emEnvio = ConcurrentHashMap.newKeySet();
+    private volatile boolean chaveProtegida;
     private final ExecutorService uploadExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "backup-offsite-upload");
         t.setDaemon(true);
@@ -32,11 +45,12 @@ public class BackupOffsiteService {
     });
 
     public BackupOffsiteService(R2Client r2, BackupOffsiteConfig cfg, BackupProperties props,
-                                BackupHistoricoRepository historicoRepo) {
+                                BackupHistoricoRepository historicoRepo, BackupCripto cripto) {
         this.r2 = r2;
         this.cfg = cfg;
         this.props = props;
         this.historicoRepo = historicoRepo;
+        this.cripto = cripto;
     }
 
     public boolean isEnabled() {
@@ -44,6 +58,20 @@ public class BackupOffsiteService {
         // Sem ela (instalacao ainda nao ativada) nao ha id unico -> nao sobe, pra nao
         // colidir com outra instalacao num prefixo generico.
         return cfg.isEnabled() && !licenseKey().isBlank();
+    }
+
+    /**
+     * O que a tela precisa contar sobre a nuvem. "Desligada" sozinho nao ajuda ninguem: sem
+     * licenca se resolve ativando a licenca, e sem credencial so quem instalou resolve.
+     */
+    public Map<String, Object> situacao() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("situacao", isEnabled() ? "LIGADA" : cfg.isEnabled() ? "SEM_LICENCA" : "DESLIGADA");
+        // Do banco principal: um auxiliar pequeno que sobe todo dia escondia que os dados nao subiam.
+        m.put("ultimoEnvio", historicoRepo.findFirstByBancoAndOffsiteStatusOrderByCreatedAtDesc(props.getPrincipal(), "enviado")
+                .map(BackupHistorico::getCreatedAt).orElse(null));
+        m.put("chaveProtegida", chaveProtegida);
+        return m;
     }
 
     /**
@@ -93,7 +121,65 @@ public class BackupOffsiteService {
     /** Enfileira o envio do arquivo pro R2 (assincrono; nao bloqueia nem derruba o backup local). */
     public void enviarAsync(File arquivo, Long histId) {
         if (!cfg.isEnabled()) return;
-        uploadExec.submit(() -> enviarComRetry(arquivo, histId));
+        if (histId != null && !emEnvio.add(histId)) return;  // ja esta na fila
+        uploadExec.submit(() -> {
+            try {
+                enviarComRetry(arquivo, histId);
+            } finally {
+                if (histId != null) emEnvio.remove(histId);
+            }
+        });
+    }
+
+    /**
+     * De hora em hora, tenta de novo o que nao subiu — so o mais novo de cada banco.
+     *
+     * <p>O envio desistia em tres tentativas de poucos segundos, as duas da manha, e nunca
+     * mais voltava: bastava a internet estar fora naquele minuto. Pro banco, o backup do dia
+     * seguinte substitui; pras fotos, que so viram pacote novo quando mudam, a copia na nuvem
+     * simplesmente nao existia. Tambem cobre a licenca ativada depois da instalacao: os
+     * backups que ja estavam no disco sobem na hora seguinte.
+     */
+    @Scheduled(fixedDelay = 60, initialDelay = 10, timeUnit = TimeUnit.MINUTES)
+    public void reenviarPendentes() {
+        if (!props.isEnabled() || !isEnabled()) return;
+        protegerChaveAsync();
+        Set<String> bancos = new LinkedHashSet<>();
+        bancos.add(props.getPrincipal());
+        for (String b : props.getDatabases().split(",")) if (!b.isBlank()) bancos.add(b.trim());
+        bancos.add(ARQUIVOS);
+        for (String banco : bancos) {
+            historicoRepo.findFirstByBancoAndStatusOrderByCreatedAtDesc(banco, "ok")
+                    .filter(h -> h.getArquivo() != null && !"enviado".equals(h.getOffsiteStatus()))
+                    .ifPresent(h -> {
+                        File f = new File(props.getDir(), h.getArquivo());
+                        if (f.exists()) enviarAsync(f, h.getId());
+                    });
+        }
+    }
+
+    /** Manda (ou renova) a copia lacrada da chave de cifra. Ver {@link ChaveLacrada}. */
+    public void protegerChaveAsync() {
+        if (isEnabled()) uploadExec.submit(this::protegerChave);
+    }
+
+    void protegerChave() {
+        String publica = props.getRecuperacao().getChavePublica();
+        if (publica == null || publica.isBlank()) {
+            if (props.isEncrypt()) {
+                log.warn("Backup na nuvem SEM chave de recuperacao (app.backup.recuperacao.chave-publica): "
+                        + "se esta maquina se perder, os arquivos enviados nao abrem.");
+            }
+            return;
+        }
+        try {
+            byte[] chave = cripto.chaveCrua();
+            String key = prefixo() + "/chave-" + BackupCripto.impressaoDigital(chave) + ".lacrada";
+            int st = r2.putBytes(key, ChaveLacrada.lacrar(chave, publica), "application/octet-stream");
+            chaveProtegida = st >= 200 && st < 300;
+        } catch (Exception e) {
+            log.warn("Nao enviou a copia lacrada da chave de backup: {}", e.getMessage());
+        }
     }
 
     private void enviarComRetry(File arquivo, Long histId) {
@@ -113,7 +199,7 @@ public class BackupOffsiteService {
             dormir(i);
         }
         atualizarStatus(histId, "falha");
-        log.error("Backup off-site FALHOU apos {} tentativas: {}", TENTATIVAS, key);
+        log.error("Backup off-site FALHOU apos {} tentativas (tenta de novo em 1 hora): {}", TENTATIVAS, key);
     }
 
     private void atualizarStatus(Long histId, String status) {

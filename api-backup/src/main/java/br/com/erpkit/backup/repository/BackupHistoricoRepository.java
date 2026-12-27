@@ -12,7 +12,9 @@ public interface BackupHistoricoRepository extends JpaRepository<BackupHistorico
 
     Optional<BackupHistorico> findFirstByOrderByCreatedAtDesc();
 
-    Optional<BackupHistorico> findFirstByStatusOrderByCreatedAtDesc(String status);
-
     Optional<BackupHistorico> findFirstByBancoAndStatusOrderByCreatedAtDesc(String banco, String status);
+
+    Optional<BackupHistorico> findFirstByBancoOrderByCreatedAtDesc(String banco);
+
+    Optional<BackupHistorico> findFirstByBancoAndOffsiteStatusOrderByCreatedAtDesc(String banco, String offsiteStatus);
 }

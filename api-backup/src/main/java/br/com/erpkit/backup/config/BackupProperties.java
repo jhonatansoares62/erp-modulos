@@ -43,6 +43,7 @@ public class BackupProperties {
     private final Retention retention = new Retention();
     private final Target target = new Target();
     private final Alert alert = new Alert();
+    private final Recuperacao recuperacao = new Recuperacao();
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -75,6 +76,7 @@ public class BackupProperties {
     public Retention getRetention() { return retention; }
     public Target getTarget() { return target; }
     public Alert getAlert() { return alert; }
+    public Recuperacao getRecuperacao() { return recuperacao; }
 
     /** Retencao GFS: dias, semanas e meses a manter. */
     public static class Retention {
@@ -105,6 +107,18 @@ public class BackupProperties {
         public void setUser(String user) { this.user = user; }
         public String getPassword() { return password; }
         public void setPassword(String password) { this.password = password; }
+    }
+
+    /**
+     * Metade publica da chave de recuperacao (ver {@code ChaveLacrada}). Com ela, uma copia da
+     * chave de cifra do cliente sobe junto dos backups, e so quem tem a metade privada abre.
+     * Nao e segredo. Vazia ⇒ comportamento antigo: a chave so existe no computador do cliente.
+     */
+    public static class Recuperacao {
+        private String chavePublica = "";
+
+        public String getChavePublica() { return chavePublica; }
+        public void setChavePublica(String chavePublica) { this.chavePublica = chavePublica; }
     }
 
     /** Destino do alerta de falha (e-mail da clinica). Vazio ⇒ sem alerta. */

@@ -65,6 +65,10 @@ app:
     offsite:
       enabled: ${BACKUP_OFFSITE_ENABLED:false}
       config-file: ${BACKUP_OFFSITE_CONFIG_FILE:C:/erpkit/config/erpodonto/backup-offsite.properties}
+    # Metade publica da chave de recuperacao (nao e segredo). Com ela, uma copia lacrada da chave
+    # de cifra sobe junto dos backups; so quem tem a metade privada abre. Ver ChaveLacrada.
+    recuperacao:
+      chave-publica: ${BACKUP_RECUPERACAO_CHAVE_PUBLICA:}
     alert:
       email: ${BACKUP_ALERT_EMAIL:}
       nome: ${BACKUP_ALERT_NOME:}

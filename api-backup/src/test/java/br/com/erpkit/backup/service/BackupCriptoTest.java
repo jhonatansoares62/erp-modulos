@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,5 +67,72 @@ class BackupCriptoTest {
         BackupCripto c2 = new BackupCripto(tmp.resolve("k2.properties").toString());
         File saida = tmp.resolve("p.out").toFile();
         assertThrows(IOException.class, () -> c2.decifrarArquivo(cifrado, saida));
+    }
+
+    /** O pacote de fotos: grande demais pra caber na memoria de um servico enxuto. */
+    @Test
+    void arquivoGrandeVaiEmBlocosEVoltaIgual(@TempDir Path tmp) throws IOException {
+        BackupCripto cripto = new BackupCripto(tmp.resolve("k.properties").toString());
+        int limite = (int) BackupCripto.LIMITE_FORMATO_ANTIGO;
+        // Em volta das bordas de bloco e onde um erro de contagem se esconde.
+        for (int tamanho : new int[]{limite + 1, limite + BackupCripto.BLOCO - 1, limite + BackupCripto.BLOCO,
+                limite + BackupCripto.BLOCO + 1}) {
+            File plano = gravar(tmp, tamanho);
+            File cifrado = tmp.resolve("g.enc").toFile();
+            cripto.cifrarArquivo(plano, cifrado);
+            assertEquals("ODBK2", inicio(cifrado));
+
+            File saida = tmp.resolve("g.out").toFile();
+            cripto.decifrarArquivo(cifrado, saida);
+            assertEquals(-1, Files.mismatch(plano.toPath(), saida.toPath()), "tamanho " + tamanho);
+        }
+    }
+
+    @Test
+    void arquivoPequenoContinuaNoFormatoQueOsErpsLeem(@TempDir Path tmp) throws IOException {
+        BackupCripto cripto = new BackupCripto(tmp.resolve("k.properties").toString());
+        File cifrado = tmp.resolve("p.enc").toFile();
+        cripto.cifrarArquivo(gravar(tmp, 1000), cifrado);
+        assertEquals("ODBK1", inicio(cifrado));
+    }
+
+    @Test
+    void blocosCortadosOuTrocadosNaoPassamPorBackupBom(@TempDir Path tmp) throws IOException {
+        BackupCripto cripto = new BackupCripto(tmp.resolve("k.properties").toString());
+        int bloco = BackupCripto.BLOCO;
+        File cifrado = tmp.resolve("g.enc").toFile();
+        cripto.cifrarArquivo(gravar(tmp, 10 * bloco), cifrado);
+        byte[] bom = Files.readAllBytes(cifrado.toPath());
+        int cabecalho = 5 + 8, quadro = 4 + bloco + 16;
+
+        // Parou no meio do envio, bem no fim de um bloco: cada pedaco e valido, falta o resto.
+        byte[] cortado = Arrays.copyOf(bom, cabecalho + 3 * quadro);
+        // Dois blocos trocados de lugar.
+        byte[] trocado = bom.clone();
+        System.arraycopy(bom, cabecalho, trocado, cabecalho + quadro, quadro);
+        System.arraycopy(bom, cabecalho + quadro, trocado, cabecalho, quadro);
+        // Sobra depois do ultimo.
+        byte[] sobrando = Arrays.copyOf(bom, bom.length + 1);
+
+        File saida = tmp.resolve("g.out").toFile();
+        for (byte[] ruim : new byte[][]{cortado, trocado, sobrando}) {
+            Files.write(cifrado.toPath(), ruim);
+            assertThrows(IOException.class, () -> cripto.decifrarArquivo(cifrado, saida));
+            assertFalse(saida.exists(), "metade de um banco com cara de banco inteiro");
+        }
+    }
+
+    private static File gravar(Path tmp, int tamanho) throws IOException {
+        byte[] b = new byte[tamanho];
+        new java.util.Random(tamanho).nextBytes(b);
+        Path p = tmp.resolve("plano.bin");
+        Files.write(p, b);
+        return p.toFile();
+    }
+
+    private static String inicio(File f) throws IOException {
+        try (var in = Files.newInputStream(f.toPath())) {
+            return new String(in.readNBytes(5));
+        }
     }
 }

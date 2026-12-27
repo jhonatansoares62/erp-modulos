@@ -71,7 +71,7 @@ public class BackupController {
             return ResponseEntity.ok(Map.of("status", "ok", "arquivos", arquivos));
         }
         return ResponseEntity.internalServerError()
-                .body(Map.of("status", "erro", "message", "Falha no backup pre-update"));
+                .body(Map.of("status", "erro", "message", "Falha no backup de antes da atualização"));
     }
 
     @PostMapping("/testar-restore")
@@ -94,7 +94,7 @@ public class BackupController {
         File backupFile = new File(backupService.getBackupDir(), arquivo);
         if (!backupFile.exists()) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("status", "erro", "message", "Arquivo nao encontrado"));
+                    .body(Map.of("status", "erro", "message", "Arquivo não encontrado"));
         }
         boolean sucesso = backupService.restaurarBackup(backupFile, banco);
         if (sucesso) {
