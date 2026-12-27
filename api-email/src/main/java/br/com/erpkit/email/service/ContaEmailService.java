@@ -26,11 +26,7 @@ public class ContaEmailService {
 
     @Transactional
     public ContaEmailResponse criar(ContaEmailCreateDTO dto) {
-        ContaEmail conta = new ContaEmail();
-        aplicarPresetOuManual(dto, conta);
-        conta.setUsername(dto.getUsername());
-        conta.setPassword(dto.getPassword());
-        conta.setRemetente(dto.getRemetente());
+        ContaEmail conta = montar(dto);
 
         if (dto.isPadrao()) {
             removerPadraoExistente();
@@ -39,6 +35,30 @@ public class ContaEmailService {
 
         conta = contaEmailRepository.save(conta);
         return toResponse(conta);
+    }
+
+    /** A conta como veio de quem chama, ainda sem gravar. */
+    public ContaEmail montar(ContaEmailCreateDTO dto) {
+        ContaEmail conta = new ContaEmail();
+        aplicarPresetOuManual(dto, conta);
+        conta.setUsername(dto.getUsername());
+        conta.setPassword(dto.getPassword());
+        conta.setRemetente(dto.getRemetente());
+        return conta;
+    }
+
+    /** Guarda esta conta como a unica em uso. Senha de conta que ninguem mais usa nao fica guardada. */
+    @Transactional
+    public ContaEmailResponse guardarComoUnica(ContaEmail conta) {
+        for (ContaEmail antiga : contaEmailRepository.findByAtivoTrue()) {
+            antiga.setAtivo(false);
+            antiga.setPadrao(false);
+            antiga.setPassword("");
+            antiga.setAtualizadoEm(LocalDateTime.now());
+            contaEmailRepository.save(antiga);
+        }
+        conta.setPadrao(true);
+        return toResponse(contaEmailRepository.save(conta));
     }
 
     @Transactional

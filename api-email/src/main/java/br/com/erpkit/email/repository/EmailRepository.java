@@ -16,8 +16,8 @@ public interface EmailRepository extends JpaRepository<Email, Long> {
 
     Page<Email> findByOrigem(String origem, Pageable pageable);
 
-    @Query("SELECT e FROM Email e WHERE e.status = 'pendente' AND (e.agendadoPara IS NULL OR e.agendadoPara <= :agora) AND e.tentativas < :maxTentativas ORDER BY e.criadoEm ASC")
-    List<Email> buscarPendentesParaEnvio(@Param("agora") LocalDateTime agora, @Param("maxTentativas") int maxTentativas);
+    @Query("SELECT e.id FROM Email e WHERE e.status = 'pendente' AND (e.agendadoPara IS NULL OR e.agendadoPara <= :agora) AND e.tentativas < :maxTentativas ORDER BY e.criadoEm ASC")
+    List<Long> buscarPendentesParaEnvio(@Param("agora") LocalDateTime agora, @Param("maxTentativas") int maxTentativas);
 
     @Query("SELECT e.status, COUNT(e) FROM Email e GROUP BY e.status")
     List<Object[]> contarPorStatus();

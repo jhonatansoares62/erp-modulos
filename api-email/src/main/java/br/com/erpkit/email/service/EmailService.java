@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -22,12 +23,12 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class EmailService {
@@ -37,7 +38,6 @@ public class EmailService {
     private final EmailRepository emailRepository;
     private final ContaEmailService contaEmailService;
     private final TemplateEngine templateEngine;
-    private final Map<Long, JavaMailSenderImpl> senderCache = new ConcurrentHashMap<>();
 
     @Value("${modulo.email.max-tentativas:3}")
     private int maxTentativas;
@@ -138,7 +138,8 @@ public class EmailService {
 
     @Scheduled(fixedDelayString = "${modulo.email.intervalo-fila:30000}")
     public void processarFila() {
-        List<Email> pendentes = emailRepository.buscarPendentesParaEnvio(LocalDateTime.now(), maxTentativas);
+        // So os ids: cada catalogo tem alguns MB de anexo, e a fila inteira na memoria derrubava o modulo.
+        List<Long> pendentes = emailRepository.buscarPendentesParaEnvio(LocalDateTime.now(), maxTentativas);
 
         if (pendentes.isEmpty()) {
             return;
@@ -146,13 +147,17 @@ public class EmailService {
 
         log.info("Processando fila de emails: {} pendentes", pendentes.size());
 
-        for (Email email : pendentes) {
+        for (Long id : pendentes) {
+            Email email = emailRepository.findById(id).orElse(null);
+            if (email == null || !"pendente".equals(email.getStatus())) continue;
             try {
                 ContaEmail conta = contaEmailService.buscarContaParaEnvio(email.getContaId());
                 JavaMailSender sender = criarMailSender(conta);
                 enviar(email, conta, sender);
                 email.setStatus("enviado");
                 email.setEnviadoEm(LocalDateTime.now());
+                // Ja saiu, e enviado nao se reenvia: guardar o arquivo so faria o banco e o backup incharem.
+                email.setAnexoBase64(null);
                 log.info("Email enviado: id={}, para={}, via={}", email.getId(), email.getDestinatario(), conta.getNome());
             } catch (Exception e) {
                 email.setTentativas(email.getTentativas() + 1);
@@ -169,8 +174,37 @@ public class EmailService {
         }
     }
 
-    public void invalidarCacheConta(Long contaId) {
-        senderCache.remove(contaId);
+    /**
+     * Manda na hora, sem a fila, e diz o motivo quando nao sai.
+     *
+     * <p>Pela fila, o teste de uma senha errada respondia "enviado": a falha so aparecia meio minuto
+     * depois, no log.
+     */
+    public void mandarAgora(ContaEmail conta, String destinatario, String assunto, String corpo) {
+        Email email = new Email();
+        email.setDestinatario(destinatario);
+        email.setAssunto(assunto);
+        email.setCorpo(corpo);
+        email.setHtml(false);
+        try {
+            enviar(email, conta, criarMailSender(conta));
+        } catch (Exception e) {
+            log.warn("Teste da conta {} nao saiu: {}", conta.getUsername(), e.getMessage());
+            throw new ModuloException(motivo(e));
+        }
+    }
+
+    private static String motivo(Exception e) {
+        if (e instanceof MailAuthenticationException) {
+            return "O e-mail ou a senha não foram aceitos. Confira se é a senha de aplicativo, e não a de sempre.";
+        }
+        // O Spring embrulha tudo num "Mail server connection failed"; a causa e que diz se foi rede.
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof IOException) {
+                return "Não deu para falar com o servidor do e-mail. Confira se o computador está com internet e tente de novo.";
+            }
+        }
+        return "O servidor do e-mail não aceitou a mensagem. Confira o e-mail e a senha.";
     }
 
     private void enviar(Email email, ContaEmail conta, JavaMailSender sender) throws MessagingException {
@@ -197,26 +231,32 @@ public class EmailService {
         sender.send(message);
     }
 
+    /**
+     * Um por envio, sem guardar: ele so carrega a configuracao, a conexao nasce no send. Guardado, a
+     * senha corrigida na tela nunca valia ate o servico reiniciar.
+     */
     private JavaMailSender criarMailSender(ContaEmail conta) {
-        return senderCache.computeIfAbsent(conta.getId(), id -> {
-            JavaMailSenderImpl sender = new JavaMailSenderImpl();
-            sender.setHost(conta.getHost());
-            sender.setPort(conta.getPorta());
-            sender.setUsername(conta.getUsername());
-            sender.setPassword(conta.getPassword());
+        JavaMailSenderImpl sender = new JavaMailSenderImpl();
+        sender.setHost(conta.getHost());
+        sender.setPort(conta.getPorta());
+        sender.setUsername(conta.getUsername());
+        sender.setPassword(conta.getPassword());
 
-            Properties props = sender.getJavaMailProperties();
-            props.put("mail.transport.protocol", "smtp");
-            props.put("mail.smtp.auth", "true");
-            if (conta.isTls()) {
-                props.put("mail.smtp.starttls.enable", "true");
-            }
-            props.put("mail.smtp.connectiontimeout", "5000");
-            props.put("mail.smtp.timeout", "5000");
-            props.put("mail.smtp.writetimeout", "5000");
-
-            return sender;
-        });
+        Properties props = sender.getJavaMailProperties();
+        props.put("mail.transport.protocol", "smtp");
+        props.put("mail.smtp.auth", "true");
+        if (conta.isTls()) {
+            props.put("mail.smtp.starttls.enable", "true");
+        }
+        // Na 465 a conexao ja nasce cifrada: ali nao existe STARTTLS.
+        if (conta.getPorta() == 465) {
+            props.put("mail.smtp.ssl.enable", "true");
+        }
+        props.put("mail.smtp.connectiontimeout", "10000");
+        props.put("mail.smtp.timeout", "20000");
+        // Anexo grande em internet de subida lenta: em 5 s nao saia nem um catalogo de 5 MB.
+        props.put("mail.smtp.writetimeout", "120000");
+        return sender;
     }
 
     private String renderizarTemplate(String templateName, Map<String, Object> variaveis) {

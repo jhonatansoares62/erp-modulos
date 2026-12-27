@@ -3,7 +3,9 @@ package br.com.erpkit.email.controller;
 import br.com.erpkit.email.dto.ContaEmailCreateDTO;
 import br.com.erpkit.email.dto.ContaEmailResponse;
 import br.com.erpkit.email.dto.PresetSmtpResponse;
+import br.com.erpkit.email.model.ContaEmail;
 import br.com.erpkit.email.service.ContaEmailService;
+import br.com.erpkit.email.service.EmailService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,14 +25,39 @@ import java.util.List;
 public class ContaEmailController {
 
     private final ContaEmailService contaEmailService;
+    private final EmailService emailService;
 
-    public ContaEmailController(ContaEmailService contaEmailService) {
+    public ContaEmailController(ContaEmailService contaEmailService, EmailService emailService) {
         this.contaEmailService = contaEmailService;
+        this.emailService = emailService;
     }
 
     @PostMapping
     public ResponseEntity<ContaEmailResponse> criar(@Valid @RequestBody ContaEmailCreateDTO dto) {
         return ResponseEntity.status(HttpStatus.CREATED).body(contaEmailService.criar(dto));
+    }
+
+    /**
+     * Um passo so: manda uma mensagem pelo proprio e-mail e, se ela sair, passa a usar esta conta.
+     * Se nao sair nada muda, e a resposta (422) diz o motivo em portugues claro.
+     */
+    @PostMapping("/ligar")
+    public ResponseEntity<ContaEmailResponse> ligar(@Valid @RequestBody ContaEmailCreateDTO dto) {
+        ContaEmail conta = contaEmailService.montar(dto);
+        mandarTeste(conta);
+        return ResponseEntity.ok(contaEmailService.guardarComoUnica(conta));
+    }
+
+    /** Manda uma mensagem de teste pela conta em uso, pra ela mesma. */
+    @PostMapping("/padrao/testar")
+    public ResponseEntity<Void> testarAPadrao() {
+        mandarTeste(contaEmailService.buscarContaParaEnvio(null));
+        return ResponseEntity.noContent().build();
+    }
+
+    private void mandarTeste(ContaEmail conta) {
+        emailService.mandarAgora(conta, conta.getRemetente(), "Teste do sistema",
+                "Deu certo: o sistema já pode mandar e-mails por este endereço.\n\nNão precisa responder.");
     }
 
     @PutMapping("/{id}")
