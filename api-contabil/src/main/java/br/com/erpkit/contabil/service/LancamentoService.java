@@ -158,7 +158,7 @@ public class LancamentoService {
         }
 
         Lancamento lanc = new Lancamento();
-        lanc.setNumero(lancamentoRepository.count() + 1);
+        lanc.setNumero(proximoNumero());
         lanc.setDataCompetencia(dataCompetencia);
         lanc.setHistorico(historico);
         lanc.setOrigemEventoId(origemEventoId);
@@ -190,7 +190,7 @@ public class LancamentoService {
         periodoService.validarPeriodoAberto(original.getDataCompetencia());
 
         Lancamento estorno = new Lancamento();
-        estorno.setNumero(lancamentoRepository.count() + 1);
+        estorno.setNumero(proximoNumero());
         estorno.setDataCompetencia(original.getDataCompetencia());
         estorno.setHistorico("Estorno do lançamento " + original.getNumero()
                 + (motivo == null || motivo.isBlank() ? "" : " - " + motivo));
@@ -217,6 +217,15 @@ public class LancamentoService {
         original.setStatus("estornado");
         lancamentoRepository.save(original);
         return salvo;
+    }
+
+    /**
+     * O número do lançamento, um por vez. Contar os que existem e somar um dava o mesmo número a dois eventos
+     * simultâneos, e o Livro Diário juntava os dois.
+     */
+    private long proximoNumero() {
+        lancamentoRepository.travarNumeracao();
+        return lancamentoRepository.ultimoNumero() + 1;
     }
 
     public LancamentoResponse detalhe(Long id) {
