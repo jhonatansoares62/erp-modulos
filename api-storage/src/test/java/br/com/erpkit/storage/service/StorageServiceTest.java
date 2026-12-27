@@ -46,6 +46,35 @@ class StorageServiceTest {
         arquivoRepository.deleteAll();
     }
 
+    @Test
+    @DisplayName("Foto de celular inteira ganha miniatura sem abrir ela toda na memoria")
+    void fotoGrandeGanhaMiniatura() throws IOException {
+        java.io.ByteArrayOutputStream jpg = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(4000, 3000, java.awt.image.BufferedImage.TYPE_INT_RGB), "jpg", jpg);
+
+        ArquivoResponse r = storageService.upload(
+                new MockMultipartFile("arquivo", "IMG_0001.jpg", "image/jpeg", jpg.toByteArray()), "foto", "muda", "1");
+
+        assertTrue(r.isTemThumbnail());
+        try (var in = storageService.downloadThumbnail(r.getId()).getInputStream()) {
+            var miniatura = javax.imageio.ImageIO.read(in);
+            assertEquals(200, miniatura.getWidth());
+            assertEquals(150, miniatura.getHeight());
+        }
+    }
+
+    @Test
+    @DisplayName("Imagem que nao da pra reduzir fica guardada, e nao promete miniatura")
+    void semMiniaturaOArquivoContinuaGuardado() throws IOException {
+        byte[] naoEImagem = "isto nao e um jpeg".getBytes();
+
+        ArquivoResponse r = storageService.upload(
+                new MockMultipartFile("arquivo", "foto.jpg", "image/jpeg", naoEImagem), "foto", "muda", "1");
+
+        assertFalse(r.isTemThumbnail());
+        assertEquals(naoEImagem.length, storageService.download(r.getId()).contentLength());
+    }
+
     @AfterEach
     void tearDown() throws IOException {
         arquivoRepository.deleteAll();
@@ -90,7 +119,6 @@ class StorageServiceTest {
     @Test
     @DisplayName("Deve fazer upload de imagem e gerar thumbnail")
     void deveUploadImagemEGerarThumbnail() throws IOException {
-        // Criar uma imagem PNG minima valida (1x1 pixel)
         byte[] pngBytes = criarPngMinimo();
         MockMultipartFile file = new MockMultipartFile(
                 "arquivo", "foto.png", "image/png", pngBytes);
@@ -195,20 +223,10 @@ class StorageServiceTest {
                 "Deve lancar excecao ao buscar arquivo desativado");
     }
 
-    /**
-     * Cria um PNG minimo valido (1x1 pixel, branco).
-     */
-    private byte[] criarPngMinimo() {
-        return new byte[]{
-                (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-                0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk
-                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1x1
-                0x08, 0x02, 0x00, 0x00, 0x00, (byte) 0x90, 0x77, 0x53, // 8-bit RGB
-                (byte) 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, // IDAT chunk
-                0x54, 0x08, (byte) 0xD7, 0x63, (byte) 0xF8, (byte) 0xCF, (byte) 0xC0, 0x00,
-                0x00, 0x00, 0x02, 0x00, 0x01, (byte) 0xE2, 0x21, (byte) 0xBC,
-                0x33, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, // IEND chunk
-                0x44, (byte) 0xAE, 0x42, 0x60, (byte) 0x82
-        };
+    /** Desenhado pelo Java. O que estava aqui, escrito byte a byte, nunca abriu — e o teste passava. */
+    private static byte[] criarPngMinimo() throws IOException {
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png);
+        return png.toByteArray();
     }
 }

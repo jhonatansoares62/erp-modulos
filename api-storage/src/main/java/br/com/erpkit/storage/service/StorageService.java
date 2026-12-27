@@ -39,6 +39,12 @@ public class StorageService {
     private static final Set<String> TIPOS_IMAGEM = Set.of("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp");
     private static final DateTimeFormatter DIR_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM");
 
+    static {
+        // Le a foto ja reduzida pra fazer a miniatura. Inteira, uma de celular (24 MP) ocupa 100 MB de
+        // memoria aberta, e quatro ao mesmo tempo derrubavam o envio.
+        System.setProperty("thumbnailator.conserveMemoryWorkaround", "true");
+    }
+
     private final ArquivoRepository arquivoRepository;
 
     @Value("${modulo.storage.diretorio:./uploads}")
@@ -95,8 +101,7 @@ public class StorageService {
             arquivo.setReferenciaId(referenciaId);
 
             if (TIPOS_IMAGEM.contains(file.getContentType())) {
-                gerarThumbnail(destino, diretorio, nomeArmazenado);
-                arquivo.setTemThumbnail(true);
+                arquivo.setTemThumbnail(gerarThumbnail(destino, diretorio, nomeArmazenado));
             }
 
             arquivo = arquivoRepository.save(arquivo);
@@ -204,7 +209,8 @@ public class StorageService {
         }
     }
 
-    private void gerarThumbnail(Path original, Path diretorio, String nomeArmazenado) {
+    /** @return se a miniatura existe. Sem ela o arquivo continua guardado: o que nao pode e perder a foto. */
+    private boolean gerarThumbnail(Path original, Path diretorio, String nomeArmazenado) {
         try {
             String nomeThumb = "thumb_" + nomeArmazenado;
             Path destThumb = diretorio.resolve(nomeThumb);
@@ -212,8 +218,10 @@ public class StorageService {
                     .size(thumbnailLargura, thumbnailAltura)
                     .keepAspectRatio(true)
                     .toFile(destThumb.toFile());
-        } catch (IOException e) {
-            log.warn("Não foi possível gerar thumbnail para {}: {}", nomeArmazenado, e.getMessage());
+            return true;
+        } catch (IOException | OutOfMemoryError e) {
+            log.warn("Não foi possível gerar thumbnail para {}: {}", nomeArmazenado, e.toString());
+            return false;
         }
     }
 
